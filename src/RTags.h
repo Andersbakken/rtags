@@ -246,7 +246,7 @@ RCT_FLAGS(TranslationUnit::CreateFlags);
 
 struct CreateLocation
 {
-    virtual ~CreateLocation() {}
+    virtual ~CreateLocation() { }
 
     inline Location createLocation(const CXSourceLocation &location, bool *blocked = nullptr, unsigned *offset = nullptr)
     {
@@ -305,7 +305,7 @@ struct CreateLocation
 
 struct DiagnosticsProvider
 {
-    virtual ~DiagnosticsProvider() {}
+    virtual ~DiagnosticsProvider() { }
 
     inline CXFile getFile(size_t idx, const Path &path) const
     {

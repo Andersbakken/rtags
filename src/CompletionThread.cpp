@@ -571,12 +571,12 @@ void CompletionThread::printCompletions(const List<std::unique_ptr<MatchResult>>
         for (const std::unique_ptr<MatchResult> &result : results) {
             CompletionCandidate *c = result->candidate;
             const String str       = String::format<128>(" %s %s %s %s %s %s\n",
-                                                   c->name.c_str(),
-                                                   c->signature.c_str(),
-                                                   c->kind.c_str(),
-                                                   c->annotation.c_str(),
-                                                   c->parent.c_str(),
-                                                   c->brief_comment.c_str());
+                                                         c->name.c_str(),
+                                                         c->signature.c_str(),
+                                                         c->kind.c_str(),
+                                                         c->annotation.c_str(),
+                                                         c->parent.c_str(),
+                                                         c->brief_comment.c_str());
 
             if (xml || raw)
                 if (raw)

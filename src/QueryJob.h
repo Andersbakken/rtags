@@ -162,7 +162,7 @@ private:
     class Filter
     {
     public:
-        virtual ~Filter() {}
+        virtual ~Filter() { }
 
         virtual bool match(uint32_t fileId, const Path &path) const = 0;
     };

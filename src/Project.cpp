@@ -68,7 +68,7 @@ enum
 class Dirty
 {
 public:
-    virtual ~Dirty() {}
+    virtual ~Dirty() { }
 
     virtual Set<uint32_t> dirtied() const    = 0;
     virtual bool isDirty(const SourceList &) = 0;
@@ -966,9 +966,9 @@ void Project::onJobFinished(const std::shared_ptr<IndexerJob> &job, const std::s
         double timerElapsed         = (mTimer.elapsed() / 1000.0);
         const double averageJobTime = timerElapsed / mJobsStarted;
         const String m              = String::format<1024>("Jobs took %.2fs%s. We're using %lldmb of memory. ",
-                                              timerElapsed,
-                                              mJobsStarted > 1 ? String::format(", (avg %.2fs)", averageJobTime).constData() : "",
-                                              static_cast<unsigned long long>(MemoryMonitor::usage() / (1024 * 1024)));
+                                                           timerElapsed,
+                                                           mJobsStarted > 1 ? String::format(", (avg %.2fs)", averageJobTime).constData() : "",
+                                                           static_cast<unsigned long long>(MemoryMonitor::usage() / (1024 * 1024)));
         Log(LogLevel::Error, LogOutput::StdOut | LogOutput::TrailingNewLine) << m;
         mJobsStarted = mJobCounter = 0;
 
@@ -2747,7 +2747,7 @@ Source Project::source(uint32_t fileId, int buildIndex) const
         const auto &sourceList = it->second;
         return sourceList.value(buildIndex);
     }
-    return {};
+    return { };
 }
 
 void Project::reindex(uint32_t fileId, Flags<IndexerJob::Flag> flags)

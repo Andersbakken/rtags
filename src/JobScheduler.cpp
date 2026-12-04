@@ -92,7 +92,7 @@ bool JobScheduler::initDaemons()
             delete process;
             return false;
         }
-        mDaemons[process] = {};
+        mDaemons[process] = { };
     }
     return true;
 }

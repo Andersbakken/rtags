@@ -67,10 +67,10 @@ int TokensJob::execute()
             writeToken = [this, &proj, elispFormat](const Token &token)
             {
                 String out       = String::format<1024>(elispFormat,
-                                                  token.offset,
-                                                  token.length,
-                                                  RTags::tokenKindSpelling(token.kind),
-                                                  RTags::elispEscape(token.spelling).constData());
+                                                        token.offset,
+                                                        token.length,
+                                                        RTags::tokenKindSpelling(token.kind),
+                                                        RTags::elispEscape(token.spelling).constData());
                 const Symbol sym = proj->findSymbol(token.location);
                 if (!sym.isNull()) {
                     out.chop(2);

@@ -224,9 +224,9 @@ std::initializer_list<CommandLineParser::Option<RClient::OptionType>> opts = {
 class RCCommand
 {
 public:
-    RCCommand() {}
+    RCCommand() { }
 
-    virtual ~RCCommand() {}
+    virtual ~RCCommand() { }
 
     virtual RTags::ExitCode exec(RClient *rc, const std::shared_ptr<Connection> &connection) = 0;
     virtual String description() const                                                       = 0;

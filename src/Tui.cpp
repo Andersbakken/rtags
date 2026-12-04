@@ -55,7 +55,7 @@ struct ProjectSnapshot
     int total   = 0;
     bool active = false;
     String lastFile;
-    std::chrono::steady_clock::time_point lastFileExpiry {};
+    std::chrono::steady_clock::time_point lastFileExpiry { };
 };
 
 constexpr auto kLastFileDuration = std::chrono::seconds(2);
