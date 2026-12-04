@@ -951,8 +951,15 @@ bool Server::isProjectValid(const std::shared_ptr<Project> &project) const
 
 bool Server::load()
 {
+    // See below. If a stash from an interrupted recovery exists we always
+    // resume the recovery, even if fileids happens to be valid.
+    Path dataDir = mOptions.dataDir;
+    while (dataDir.size() > 1 && dataDir.endsWith('/'))
+        dataDir.chop(1);
+    const Path stash = dataDir + ".recover/";
+
     DataFile fileIdsFile(mOptions.dataDir + "fileids", RTags::DatabaseVersion);
-    if (fileIdsFile.open(DataFile::Read)) {
+    if (!stash.isDir() && fileIdsFile.open(DataFile::Read)) {
         Flags<FileIdsFileFlag> flags;
         fileIdsFile >> flags;
         if (flags & HasSandboxRoot && !Sandbox::hasRoot()) {
@@ -1001,6 +1008,7 @@ bool Server::load()
             if (!*end) {
                 filePath = filePath.parentDir();
                 if (filePath.isDir()) {
+                    bool valid = false;
                     if (FILE *f = fopen((file + "/project").constData(), "r")) {
                         Deserializer in(f);
                         int version;
@@ -1010,17 +1018,25 @@ bool Server::load()
                             int fs;
                             in >> fs;
                             if (fs != Rct::fileSize(f)) {
-                                error("%s seems to be corrupted, refusing to restore. Removing.",
-                                      file.constData());
+                                error("%s seems to be corrupted.", file.constData());
                             } else {
-                                if (addProject(filePath.ensureTrailingSlash(), fileId)) {
-                                    remove = false;
-                                }
+                                valid = true;
                             }
                         } else {
-                            error() << file << "has wrong format. Got" << version << "expected" << RTags::DatabaseVersion << "Removing";
+                            error() << file << "has wrong format. Got" << version << "expected" << RTags::DatabaseVersion;
                         }
                         fclose(f);
+                    }
+                    // If the project file is missing, stale or corrupted but
+                    // we still have the sources, Project::init() will throw
+                    // away the index data and reindex from the sources. Only
+                    // remove the project if there's nothing to recover.
+                    if (!valid && Path(file + "/sources").isFile()) {
+                        error() << "Reindexing" << filePath << "from sources";
+                        valid = true;
+                    }
+                    if (valid && addProject(filePath.ensureTrailingSlash(), fileId)) {
+                        remove = false;
                     }
                 }
             }
@@ -1034,50 +1050,79 @@ bool Server::load()
     if (!fileIdsFile.error().empty()) {
         error("Can't restore file ids: %s", fileIdsFile.error().constData());
     }
+    // We're about to wipe the data dir and recreate the projects from their
+    // sources files. Move the old data dir aside first and only remove it
+    // once all projects have been saved again. If we get killed half way
+    // through, the next start will find the stash and recover from it
+    // again, rather than losing the projects that hadn't been saved yet.
+    Path recoverFrom = mOptions.dataDir;
+    if (stash.isDir()) {
+        error() << "Resuming interrupted recovery from" << stash;
+        recoverFrom = stash;
+    } else if (mOptions.dataDir.isDir()) {
+        if (!::rename(dataDir.constData(), stash.constData())) {
+            recoverFrom = stash;
+        } else {
+            error() << "Failed to move" << dataDir << "to" << stash << Rct::strerror();
+        }
+    }
+
     Hash<Path, List<IndexParseData>> projects;
-    mOptions.dataDir.visit([&projects](const Path &path)
-                           {
-                               if (path.isDir()) {
-                                   Path sources = path + "sources";
-                                   if (sources.exists()) {
-                                       Path filePath = path.fileName();
-                                       if (filePath.endsWith("/"))
-                                           filePath.chop(1);
-                                       RTags::decodePath(filePath);
-                                       if (!filePath.empty()) {
-                                           char *end                            = nullptr;
-                                           const uint32_t compileCommandsFileId = strtoul(filePath.fileName(), &end, 10);
-                                           if (!*end) {
-                                               filePath = filePath.parentDir();
-                                               String err;
-                                               IndexParseData data;
-                                               if (!Project::readSources(sources, data, &err)) {
-                                                   error("Sources restore error %s: %s", path.constData(), err.constData());
-                                               } else {
-                                                   data.compileCommandsFileId = compileCommandsFileId;
-                                                   projects[filePath].push_back(std::move(data));
-                                               }
-                                           }
-                                       }
-                                   }
-                               }
-                               return Path::Continue;
-                           });
+    recoverFrom.visit([&projects](const Path &path)
+                      {
+                          if (path.isDir()) {
+                              Path sources = path + "sources";
+                              if (sources.exists()) {
+                                  Path filePath = path.fileName();
+                                  if (filePath.endsWith("/"))
+                                      filePath.chop(1);
+                                  RTags::decodePath(filePath);
+                                  if (!filePath.empty()) {
+                                      char *end                            = nullptr;
+                                      const uint32_t compileCommandsFileId = strtoul(filePath.fileName(), &end, 10);
+                                      if (!*end) {
+                                          filePath = filePath.parentDir();
+                                          String err;
+                                          IndexParseData data;
+                                          if (!Project::readSources(sources, data, &err)) {
+                                              error("Sources restore error %s: %s", path.constData(), err.constData());
+                                          } else {
+                                              data.compileCommandsFileId = compileCommandsFileId;
+                                              projects[filePath].push_back(std::move(data));
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          return Path::Continue;
+                      });
 
     clearProjects(Clear_KeepFileIds);
     if (!projects.empty()) {
         error() << "Recovering sources" << projects.size();
     }
+    bool saved = true;
     for (auto &s : projects) {
         for (auto &pp : s.second) {
             auto p = addProject(s.first, pp.compileCommandsFileId);
             if (p) {
                 p->processParseData(Project::ProcessParseData::Recover, std::move(pp));
-                p->save();
+                if (!p->save())
+                    saved = false;
+            } else {
+                saved = false;
             }
         }
     }
-    saveFileIds();
+    if (!saveFileIds())
+        saved = false;
+    if (recoverFrom == stash) {
+        if (saved) {
+            Path::rmdir(stash);
+        } else {
+            error() << "Failed to save some recovered projects, keeping" << stash;
+        }
+    }
     return true;
 }
 

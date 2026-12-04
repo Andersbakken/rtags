@@ -360,15 +360,19 @@ bool Project::readSources(const Path &path, IndexParseData &data, String *err)
 
     file >> data;
 
-    if (Sandbox::hasRoot()) {
-        forEachSource(data, [](Source &source)
-                      {
+    const bool sandbox = Sandbox::hasRoot();
+    forEachSource(data, [sandbox](Source &source)
+                  {
+                      if (sandbox) {
                           for (String &arg : source.arguments) {
                               Sandbox::decode(arg);
                           }
-                          return Continue;
-                      });
-    }
+                      }
+                      // sources files written by older versions won't have
+                      // this flag set
+                      source.updateBuiltinIncludesFlag();
+                      return Continue;
+                  });
     return true;
 }
 
