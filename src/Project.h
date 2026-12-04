@@ -392,6 +392,7 @@ public:
 private:
     bool reloadCompileCommands(CheckMode mode);
     void onFileAddedOrModified(const Path &path, uint32_t fileId);
+    void updateTuiProgress(const char *fileName);
     void watchFile(uint32_t fileId);
 
     enum ValidateMode

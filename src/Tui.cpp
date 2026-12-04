@@ -498,20 +498,11 @@ void update(const std::shared_ptr<Project> &project, int done, int total, const 
     }
     slot->name = project->displayName();
 
-    // First real progress event replaces the seeded 100% snapshot so the new
-    // indexing round is visible from 0%. After that, a backwards move in done
-    // (or a growing total) means a new indexing round started, so reset the
-    // bar to show it is working again instead of staying pinned at 100%.
-    if (!slot->active) {
-        slot->active = true;
-        slot->total  = total;
-        slot->done   = done;
-    } else if (done < slot->done || total > slot->total) {
-        slot->total = total;
-        slot->done  = done;
-    } else if (done > slot->done) {
-        slot->done = done;
-    }
+    // done/total are relative to every translation unit in the project, so
+    // just mirror them.
+    slot->active = true;
+    slot->total  = std::max(total, 0);
+    slot->done   = std::min(std::max(done, 0), slot->total);
 
     if (fileName && *fileName) {
         slot->lastFile       = fileName;

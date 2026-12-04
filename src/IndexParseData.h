@@ -61,6 +61,15 @@ public:
 
     bool empty() const { return environment.empty() && sources.empty(); }
 
+    // Total number of translation units, counting each build of a file.
+    size_t size() const
+    {
+        size_t ret = 0;
+        for (const auto &it : sources)
+            ret += it.second.size();
+        return ret;
+    }
+
     bool write(const std::function<bool(const String &)> &write, const Match &match = Match()) const;
 };
 

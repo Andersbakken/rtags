@@ -957,7 +957,7 @@ void Project::onJobFinished(const std::shared_ptr<IndexerJob> &job, const std::s
     }
     if (!detailed) {
         const Path path = Location::path(fileId);
-        Tui::update(shared_from_this(), idx, mJobCounter, path.fileName());
+        updateTuiProgress(path.fileName());
     }
 
     if (mActiveJobs.empty()) {
@@ -1078,6 +1078,22 @@ void Project::index(const std::shared_ptr<IndexerJob> &job)
     }
 
     Server::instance()->jobScheduler()->add(job);
+    updateTuiProgress(nullptr);
+}
+
+void Project::updateTuiProgress(const char *fileName)
+{
+    // The TUI always shows progress relative to every translation unit in
+    // the project, so touching one file out of 70 shows 69/70 until the
+    // reindex finishes instead of a per-round 0/1.
+    if (!Tui::enabled() || (Server::instance()->options().options & Server::DetailedProgress))
+        return;
+    int pending = 0;
+    for (const auto &job : mActiveJobs)
+        pending += job.second ? std::max<int>(1, static_cast<int>(job.second->sources.size())) : 1;
+    const int total = std::max<int>(static_cast<int>(mIndexParseData.size()), pending);
+    const int done  = total - pending;
+    Tui::update(shared_from_this(), done, total, fileName);
 }
 
 void Project::onFileModified(const Path &path)
@@ -2935,6 +2951,7 @@ void Project::removeSource(uint32_t fileId)
     if (job) {
         releaseFileIds(job->visited);
         Server::instance()->jobScheduler()->abort(job);
+        updateTuiProgress(nullptr);
     }
     Set<uint32_t> file;
     file.insert(fileId);

@@ -464,7 +464,7 @@ std::shared_ptr<Project> Server::addProject(const Path &path, uint32_t compileCo
     if (projects.size() > 1) {
         updateTrailers(projects);
     }
-    Tui::registerProject(proj, static_cast<int>(proj->indexParseData().sources.size()));
+    Tui::registerProject(proj, static_cast<int>(proj->indexParseData().size()));
     return proj;
 }
 
