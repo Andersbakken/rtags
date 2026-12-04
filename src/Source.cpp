@@ -48,6 +48,49 @@ void Source::clear()
     arguments.clear();
 }
 
+// Returns true if path looks like a clang builtin header dir, e.g.
+// /path/to/lib/clang/15.0.7/include. The string checks are done first so we
+// only hit the file system for paths that match the pattern.
+static bool isClangBuiltinIncludeDir(const Path &dir)
+{
+    Path path = dir;
+    while (path.size() > 1 && path.endsWith('/'))
+        path.chop(1);
+    if (!path.endsWith("/include"))
+        return false;
+    const Path versionDir = path.parentDir(); // .../clang/<version>/
+    const String version  = versionDir.fileName();
+    if (version.isEmpty() || !isdigit(version.at(0)))
+        return false;
+    if (String(versionDir.parentDir().fileName()) != "clang/")
+        return false;
+    return Path(path + "/stddef.h").isFile();
+}
+
+void Source::updateBuiltinIncludesFlag()
+{
+    // Some toolchains pass their compiler's builtin headers explicitly.
+    // Adding libclang's own resource dir on top of that means two sets of
+    // builtin headers whose include guards collide (e.g. __CLANG_STDINT_H)
+    // and break the #include_next chain into the system headers.
+    bool found = false;
+    for (const String &arg : arguments) {
+        if (arg == "-resource-dir" || arg.startsWith("-resource-dir=")) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        for (const Include &inc : includePaths) {
+            if (isClangBuiltinIncludeDir(inc.path)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    flags.set(HasBuiltinIncludes, found);
+}
+
 Path Source::sourceFile() const
 {
     return Location::path(fileId);
@@ -836,6 +879,7 @@ SourceList Source::parse(const String &cmdLine,
             source.arguments       = arguments;
             source.outputFilename  = outputFilename;
             source.language        = input.language;
+            source.updateBuiltinIncludesFlag();
             assert(source.language != NoLanguage);
             ret.emplace_back(std::move(source));
         }

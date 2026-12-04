@@ -275,7 +275,7 @@ include_directories(${CURSES_INCLUDE_DIRS})
 # but does not add the define, so do it here.
 add_definitions(-DNCURSES_WIDECHAR=1 -D_XOPEN_SOURCE_EXTENDED)
 
-set(RTAGS_LIBRARIES rtags ${START_GROUP} ${LIBCLANG_LIBRARIES} ${END_GROUP} ${CURSES_LIBRARIES})
+set(RTAGS_LIBRARIES rtags ${START_GROUP} ${LIBCLANG_LIBRARIES} ${END_GROUP} ${CURSES_LIBRARIES} ${CMAKE_DL_LIBS})
 
 if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
     set_source_files_properties(AST.cpp PROPERTIES

@@ -16,6 +16,7 @@
 #include "RTags.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fnmatch.h>
 #include <limits.h>
 #include <map>
@@ -622,6 +623,48 @@ std::shared_ptr<TranslationUnit> TranslationUnit::load(const Path &path)
     return ret;
 }
 
+// Some libclang builds (e.g. Homebrew LLVM 23 on macOS) fail to locate their
+// own resource directory and end up with a relative "lib/clang/<N>" path,
+// which means builtin headers like stdbool.h, stdarg.h and stddef.h can't be
+// found. Work out the resource dir from the location of the loaded libclang
+// so we can pass it explicitly.
+static const String &libclangResourceDir()
+{
+    static const String sResourceDir = []() -> String
+    {
+        Dl_info info;
+        if (!dladdr(reinterpret_cast<void *>(&clang_createIndex), &info) || !info.dli_fname)
+            return String();
+        const Path libDir = Path::resolved(info.dli_fname).parentDir();
+        if (libDir.isEmpty())
+            return String();
+
+        // "Homebrew clang version 23.1.3" -> "23.1.3"
+        const String versionString = eatString(clang_getClangVersion());
+        const size_t idx           = versionString.indexOf("version ");
+        if (idx == String::npos)
+            return String();
+        size_t start = idx + 8;
+        size_t end   = start;
+        while (end < versionString.size() && (isdigit(versionString.at(end)) || versionString.at(end) == '.'))
+            ++end;
+        const String fullVersion = versionString.mid(start, end - start);
+        if (fullVersion.isEmpty())
+            return String();
+        const size_t dot          = fullVersion.indexOf('.');
+        const String majorVersion = dot == String::npos ? fullVersion : fullVersion.left(dot);
+
+        // clang >= 16 uses the major version, older ones the full version
+        for (const String &version : { majorVersion, fullVersion }) {
+            const Path dir = libDir.ensureTrailingSlash() + "clang/" + version;
+            if (Path(dir + "/include/stddef.h").isFile())
+                return dir;
+        }
+        return String();
+    }();
+    return sResourceDir;
+}
+
 std::shared_ptr<TranslationUnit> TranslationUnit::create(const Path &sourceFile, const List<String> &args,
                                                          CXUnsavedFile *unsaved, int unsavedCount,
                                                          Flags<CXTranslationUnit_Flags> translationUnitFlags,
@@ -633,7 +676,7 @@ std::shared_ptr<TranslationUnit> TranslationUnit::create(const Path &sourceFile,
     ret->index     = clang_createIndex(0, createFlags.test(DisplayDiagnostics));
 
     int idx = 0;
-    List<const char *> clangArgs(args.size() + 2, nullptr);
+    List<const char *> clangArgs(args.size() + 4, nullptr);
 
     const int count = args.size();
     for (int j = 0; j < count; ++j) {
@@ -645,6 +688,14 @@ std::shared_ptr<TranslationUnit> TranslationUnit::create(const Path &sourceFile,
         arg.replace("\"", "\\\"");
         ret->clangLine += '"' + arg + '"';
         ret->clangLine += ' ';
+    }
+    if (!(createFlags & NoResourceDir)) {
+        const String &resourceDir = libclangResourceDir();
+        if (!resourceDir.isEmpty()) {
+            clangArgs[idx++] = "-resource-dir";
+            clangArgs[idx++] = resourceDir.constData();
+            ret->clangLine += "\"-resource-dir\" \"" + resourceDir + "\" ";
+        }
     }
     // clangArgs[idx++] = "-disable-free";
     // clangArgs[idx++] = "-disable-llvm-verifier";

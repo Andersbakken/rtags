@@ -57,11 +57,16 @@ struct Source
 
     enum Flag
     {
-        NoFlag = 0x00,
-        NoRtti = 0x01,
-        M32    = 0x02,
-        M64    = 0x04,
-        Clang  = 0x08
+        NoFlag             = 0x00,
+        NoRtti             = 0x01,
+        M32                = 0x02,
+        M64                = 0x04,
+        Clang              = 0x08,
+        // The command line already provides clang builtin headers, either
+        // via -resource-dir or an explicit .../clang/<version>/include
+        // path. We must not add libclang's own resource dir on top of
+        // that. See updateBuiltinIncludesFlag().
+        HasBuiltinIncludes = 0x10
     };
 
     Flags<Flag> flags;
@@ -205,6 +210,10 @@ struct Source
     List<String> toCommandLine(Flags<CommandLineFlag> flags = Flags<CommandLineFlag>(), bool *usedPch = nullptr) const;
     inline bool isIndexable() const;
     static inline bool isIndexable(Language lang);
+
+    // Sets or clears HasBuiltinIncludes based on includePaths and arguments.
+    // Called from parse() and when sources are restored from disk.
+    void updateBuiltinIncludesFlag();
 
     Path sourceFile() const;
     Path buildRoot() const;

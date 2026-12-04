@@ -225,7 +225,8 @@ public:
     {
         None               = 0x0,
         DisplayDiagnostics = 0x1,
-        NoNoStdInc         = 0x2
+        NoNoStdInc         = 0x2,
+        NoResourceDir      = 0x4 // don't pass libclang's resource dir, see Source::HasBuiltinIncludes
     };
 
     static std::shared_ptr<TranslationUnit> create(const Path &sourceFile,

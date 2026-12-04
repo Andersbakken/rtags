@@ -210,9 +210,42 @@ void applyToSource(Source &source, Flags<CompilerManager::Flag> flags)
     if (flags & IncludeDefines)
         source.defines << compiler.defines;
     if (flags & IncludeIncludePaths) {
+        // If the source sets a sysroot, the real compiler resolves its
+        // default /usr, /System and /Library paths inside that sysroot. We
+        // probed the compiler without it, so it reported the host's versions
+        // instead. Those can shadow the sysroot ones, e.g. on newer macOS
+        // the host's /System/Library/Frameworks/CoreFoundation.framework has
+        // no Headers, and clang stops at the first matching framework dir.
+        Path sysroot;
+        for (const auto &inc : source.includePaths) {
+            if (inc.type == Source::Include::Type_Sysroot)
+                sysroot = inc.path;
+        }
+        for (size_t i = 0; i < source.arguments.size(); ++i) {
+            const String &arg = source.arguments.at(i);
+            if (arg.startsWith("--sysroot=")) {
+                sysroot = arg.mid(10);
+            } else if (arg == "--sysroot" && i + 1 < source.arguments.size()) {
+                sysroot = source.arguments.at(++i);
+            }
+        }
+        auto addPaths = [&source, &sysroot](const List<Source::Include> &paths)
+        {
+            size_t added = 0;
+            for (const auto &inc : paths) {
+                if (!sysroot.empty() && !inc.path.startsWith(sysroot) && (inc.path.startsWith("/usr/") || inc.path.startsWith("/System/") || inc.path.startsWith("/Library/"))) {
+                    debug() << "[CompilerManager] Skipping host include path" << inc.path << "for sysroot" << sysroot;
+                    continue;
+                }
+                source.includePaths.push_back(inc);
+                ++added;
+            }
+            return added;
+        };
+
         if (!source.arguments.contains("-nostdinc")) {
             if (!source.arguments.contains("-nostdinc++")) {
-                source.includePaths << compiler.stdincxxPaths;
+                addPaths(compiler.stdincxxPaths);
                 // When the project's compiler provides its own C++ stdlib
                 // paths that differ from the system's (e.g. a cross-compiler
                 // or custom GCC), add -nostdinc++ to prevent libclang's
@@ -228,9 +261,11 @@ void applyToSource(Source &source, Flags<CompilerManager::Flag> flags)
                     }
                 }
             }
-            if (!source.arguments.contains("-nobuiltininc"))
-                source.includePaths << compiler.builtinPaths;
-            source.includePaths << compiler.includePaths;
+            // These are the compiler's own builtin headers, so libclang must
+            // not add its resource dir on top of them.
+            if (!source.arguments.contains("-nobuiltininc") && addPaths(compiler.builtinPaths))
+                source.flags |= Source::HasBuiltinIncludes;
+            addPaths(compiler.includePaths);
         } else if (!strncmp("clang", cpath.fileName(), 5)) {
             // Module.map causes errors when -nostdinc is used, as it
             // can't find some mappings to compiler provided headers

@@ -183,7 +183,7 @@ void ClangThread::run()
                                                                                              &unsaved,
                                                                                              1,
                                                                                              CXTranslationUnit_DetailedPreprocessingRecord,
-                                                                                             RTags::TranslationUnit::None);
+                                                                                             mSource.flags & Source::HasBuiltinIncludes ? RTags::TranslationUnit::NoResourceDir : RTags::TranslationUnit::None);
 
     const unsigned long long parseTime = sw.restart();
     warning() << "parseTime" << parseTime;

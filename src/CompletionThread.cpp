@@ -279,7 +279,7 @@ void CompletionThread::process(Request *request)
                                                                 unsavedFiles.data(),
                                                                 static_cast<int>(unsavedFiles.size()),
                                                                 flags,
-                                                                RTags::TranslationUnit::None);
+                                                                cache->source.flags & Source::HasBuiltinIncludes ? RTags::TranslationUnit::NoResourceDir : RTags::TranslationUnit::None);
         // error() << "PARSING" << clangLine;
         parseTime = cache->parseTime = sw.elapsed();
         // with clang 3.8 it definitely seems like we have to reparse once to

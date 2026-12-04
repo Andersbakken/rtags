@@ -2348,7 +2348,12 @@ bool ClangIndexer::parse()
         }
 
         if (!unit) {
-            unit = RTags::TranslationUnit::create(mSourceFile, args, &unsavedFiles[0], unsavedIndex, flags, ClangIndexer::serverOpts() & Server::NoNoStdInc ? RTags::TranslationUnit::NoNoStdInc : RTags::TranslationUnit::None);
+            Flags<RTags::TranslationUnit::CreateFlags> createFlags;
+            if (ClangIndexer::serverOpts() & Server::NoNoStdInc)
+                createFlags |= RTags::TranslationUnit::NoNoStdInc;
+            if (source.flags & Source::HasBuiltinIncludes)
+                createFlags |= RTags::TranslationUnit::NoResourceDir;
+            unit = RTags::TranslationUnit::create(mSourceFile, args, &unsavedFiles[0], unsavedIndex, flags, createFlags);
             warning() << "CI::parse loading unit:" << unit->clangLine << " " << (unit->unit != nullptr);
         }
 
