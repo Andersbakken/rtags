@@ -353,6 +353,8 @@ public:
     size_t bytesWritten() const { return mBytesWritten; }
 
     void destroy();
+    // Called when rdm exits. Aborts pending jobs and saves unsaved progress.
+    void shutdown();
 
     enum VisitResult
     {
@@ -575,6 +577,7 @@ private:
 
     size_t mBytesWritten { 0 };
     bool mSaveDirty { false };
+    time_t mLastSaveTime { time(nullptr) };
 
     mutable std::mutex mMutex;
 };

@@ -102,6 +102,11 @@ Server::~Server()
     }
 
     stopServers();
+    for (const auto &p : mProjects) {
+        for (const auto &project : p.second) {
+            project->shutdown();
+        }
+    }
     mProjects.clear(); // need to be destroyed before sInstance is set to 0
     assert(sInstance == this);
     sInstance = nullptr;

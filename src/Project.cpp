@@ -62,7 +62,8 @@ enum
     DirtyTimeout         = 100,
     CheckExplicitTimeout = 500,
     CheckRetryTimeout    = 5 * 60 * 1000,
-    CheckPeriodicTimeout = 60 * 60 * 1000
+    CheckPeriodicTimeout = 60 * 60 * 1000,
+    SaveInterval         = 60 // seconds
 };
 
 class Dirty
@@ -326,6 +327,23 @@ void Project::destroy()
         }
     }
     mActiveJobs.clear();
+}
+
+void Project::shutdown()
+{
+    // Pending jobs hold a reference to us (IndexerJob::project) and we hold
+    // them in mActiveJobs. Unless we break that cycle we never get destroyed,
+    // so the destructor never saves and everything indexed since the project
+    // was last idle is lost.
+    for (const auto &job : mActiveJobs) {
+        if (job.second) {
+            releaseFileIds(job.second->visited);
+            Server::instance()->jobScheduler()->abort(job.second);
+        }
+    }
+    mActiveJobs.clear();
+    if (mSaveDirty)
+        save();
 }
 
 static bool hasSourceDependency(const DependencyNode *node, const std::shared_ptr<Project> &project, Set<uint32_t> &seen)
@@ -979,6 +997,11 @@ void Project::onJobFinished(const std::shared_ptr<IndexerJob> &job, const std::s
         // error() << "Finished this
     } else {
         mSaveDirty = true;
+        // Don't wait until we're idle to save. Big projects take a long time
+        // to index and if rdm goes away before then we'd lose track of which
+        // sources were indexed and start over next time.
+        if (time(nullptr) - mLastSaveTime >= SaveInterval)
+            save();
     }
 }
 
@@ -1040,7 +1063,21 @@ bool Project::save()
         }
         {
             std::lock_guard<std::mutex> lock(mMutex);
-            file << mVisitedFiles;
+            if (mActiveJobs.empty()) {
+                file << mVisitedFiles;
+            } else {
+                // Files claimed by jobs that haven't finished have no data
+                // yet. Leave them out so they get indexed again if those jobs
+                // never finish.
+                Set<uint32_t> visited = mVisitedFiles;
+                for (const auto &job : mActiveJobs) {
+                    if (job.second) {
+                        for (uint32_t fileId : job.second->visited)
+                            visited.remove(fileId);
+                    }
+                }
+                file << visited;
+            }
         }
         file << mDiagnostics;
         saveDependencies(file, mDependencies);
@@ -1049,7 +1086,8 @@ bool Project::save()
             return false;
         }
     }
-    mSaveDirty = false;
+    mSaveDirty    = false;
+    mLastSaveTime = time(nullptr);
     return true;
 }
 
