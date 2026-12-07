@@ -4717,7 +4717,7 @@ item, then the definition."
       ((or (and (processp rtags-rdm-process)
                 (not (eq (process-status rtags-rdm-process) 'exit))
                 (not (eq (process-status rtags-rdm-process) 'signal)))
-           (dolist (pid (reverse (list-system-processes))) ;; Check in the sys-processes for rdm
+           (cl-dolist (pid (reverse (list-system-processes))) ;; Check in the sys-processes for rdm
              (let* ((attrs (process-attributes pid))
                     (pname (cdr (assoc 'comm attrs)))
                     (uid (cdr (assoc 'euid attrs)))
