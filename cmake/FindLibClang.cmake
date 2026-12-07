@@ -42,29 +42,120 @@ if (NOT LIBCLANG_ROOT_DIR)
     set(LIBCLANG_ROOT_DIR $ENV{LIBCLANG_ROOT_DIR})
 endif ()
 
+# Find every llvm-config we can and pick the one with the highest version
+# that also has libclang and its headers installed. Distros often install
+# several llvm versions side by side (e.g. /usr/bin/llvm-config-18 and
+# /usr/bin/llvm-config-21) and the unversioned llvm-config is not
+# necessarily the newest one.
+function(_libclang_find_best_llvm_config result)
+    set(candidates)
+
+    # Everything that looks like an llvm-config in PATH
+    if (WIN32)
+        set(path_dirs $ENV{PATH})
+    else ()
+        string(REPLACE ":" ";" path_dirs "$ENV{PATH}")
+    endif ()
+    set(globs)
+    foreach (dir ${path_dirs})
+        if (dir)
+            list(APPEND globs
+                "${dir}/llvm-config"
+                "${dir}/llvm-config-*"
+                "${dir}/llvm-config[0-9]*")
+        endif ()
+    endforeach ()
+
+    # Common install locations that are often not in PATH
+    list(APPEND globs
+        "/usr/lib/llvm-*/bin/llvm-config"          # debian/ubuntu
+        "/usr/lib/llvm/*/bin/llvm-config"          # gentoo
+        "/usr/lib64/llvm*/bin/llvm-config"         # fedora compat packages
+        "/usr/local/opt/llvm*/bin/llvm-config"     # homebrew (intel)
+        "/opt/homebrew/opt/llvm*/bin/llvm-config"  # homebrew (arm)
+        "/home/linuxbrew/.linuxbrew/opt/llvm*/bin/llvm-config"
+        "/opt/local/bin/llvm-config-mp-*"          # macports
+        "/usr/local/bin/llvm-config*")             # freebsd
+
+    if (APPLE)
+        execute_process(COMMAND brew --prefix llvm
+            OUTPUT_VARIABLE brew_llvm_path
+            RESULT_VARIABLE brew_llvm_result
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if (brew_llvm_result EQUAL 0 AND brew_llvm_path)
+            list(APPEND globs "${brew_llvm_path}/bin/llvm-config")
+        endif ()
+    endif ()
+
+    # Dedupe on the resolved path but keep the path as found. With Homebrew
+    # /opt/homebrew/opt/llvm is a stable symlink into the versioned
+    # Cellar/llvm/<version> dir, which goes away on "brew upgrade".
+    set(seen)
+    foreach (glob ${globs})
+        file(GLOB matches "${glob}")
+        foreach (match ${matches})
+            if (NOT IS_DIRECTORY "${match}" AND EXISTS "${match}")
+                get_filename_component(real "${match}" REALPATH)
+                list(FIND seen "${real}" idx)
+                if (idx EQUAL -1)
+                    list(APPEND seen "${real}")
+                    list(APPEND candidates "${match}")
+                endif ()
+            endif ()
+        endforeach ()
+    endforeach ()
+
+    set(best "")
+    set(best_version "0")
+    foreach (candidate ${candidates})
+        execute_process(COMMAND "${candidate}" --version
+            OUTPUT_VARIABLE version
+            RESULT_VARIABLE rc
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if (NOT rc EQUAL 0 OR NOT version MATCHES "^([0-9]+(\\.[0-9]+)*)")
+            continue ()
+        endif ()
+        set(version "${CMAKE_MATCH_1}")
+        execute_process(COMMAND "${candidate}" --libdir
+            OUTPUT_VARIABLE libdir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        execute_process(COMMAND "${candidate}" --includedir
+            OUTPUT_VARIABLE includedir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        file(GLOB libs
+            "${libdir}/libclang.so" "${libdir}/libclang.so.*" "${libdir}/libclang-*.so*"
+            "${libdir}/libclang.dylib" "${libdir}/libclang.dll.a" "${libdir}/libclang.lib")
+        set(has_lib FALSE)
+        foreach (lib ${libs})
+            if (EXISTS "${lib}") # skip dangling symlinks
+                set(has_lib TRUE)
+            endif ()
+        endforeach ()
+        if (NOT has_lib OR NOT EXISTS "${includedir}/clang-c/Index.h")
+            message(STATUS "Skipping ${candidate} (${version}), libclang or its headers are not installed")
+            continue ()
+        endif ()
+        message(STATUS "Found llvm-config candidate ${candidate} (${version})")
+        if (version VERSION_GREATER best_version)
+            set(best "${candidate}")
+            set(best_version "${version}")
+        endif ()
+    endforeach ()
+    set(${result} "${best}" PARENT_SCOPE)
+endfunction ()
+
 if (NOT LIBCLANG_LLVM_CONFIG_EXECUTABLE)
     set(LIBCLANG_LLVM_CONFIG_EXECUTABLE $ENV{LIBCLANG_LLVM_CONFIG_EXECUTABLE})
     if (NOT LIBCLANG_LLVM_CONFIG_EXECUTABLE)
-        find_program(LIBCLANG_LLVM_CONFIG_EXECUTABLE "llvm-config")
-    endif ()
-    if (NOT LIBCLANG_LLVM_CONFIG_EXECUTABLE)
-        if (APPLE)
-            execute_process(COMMAND brew --prefix llvm OUTPUT_VARIABLE BREW_LLVM_PATH RESULT_VARIABLE BREW_LLVM_RESULT)
-            if (NOT ${BREW_LLVM_RESULT} EQUAL 0)
-                set(BREW_LLVM_PATH "/usr/local/opt/llvm")
-            endif ()
-            string(STRIP ${BREW_LLVM_PATH} BREW_LLVM_PATH)
-            find_program(LIBCLANG_LLVM_CONFIG_EXECUTABLE NAMES llvm-config PATHS "${BREW_LLVM_PATH}/bin")
+        _libclang_find_best_llvm_config(_libclang_best_llvm_config)
+        if (_libclang_best_llvm_config)
+            set(LIBCLANG_LLVM_CONFIG_EXECUTABLE "${_libclang_best_llvm_config}" CACHE FILEPATH "Path to llvm-config" FORCE)
         else ()
-            set(llvm_config_names llvm-config)
-            foreach(major RANGE 14 3)
-                list(APPEND llvm_config_names "llvm-config${major}" "llvm-config-${major}")
-                foreach(minor RANGE 9 0)
-                    list(APPEND llvm_config_names "llvm-config${major}${minor}" "llvm-config-${major}.${minor}" "llvm-config-mp-${major}.${minor}")
-                endforeach ()
-            endforeach ()
-            find_program(LIBCLANG_LLVM_CONFIG_EXECUTABLE NAMES ${llvm_config_names})
+            # Fall back to whatever is in PATH, even if we couldn't verify
+            # that it comes with libclang.
+            find_program(LIBCLANG_LLVM_CONFIG_EXECUTABLE NAMES llvm-config)
         endif ()
+        unset(_libclang_best_llvm_config)
     endif ()
     if (LIBCLANG_LLVM_CONFIG_EXECUTABLE)
         message(STATUS "llvm-config executable found: ${LIBCLANG_LLVM_CONFIG_EXECUTABLE}")
@@ -128,6 +219,18 @@ endif ()
 
 if (LIBCLANG_LLVM_CONFIG_EXECUTABLE)
     execute_process(COMMAND ${LIBCLANG_LLVM_CONFIG_EXECUTABLE} --version OUTPUT_VARIABLE LIBCLANG_VERSION_STRING OUTPUT_STRIP_TRAILING_WHITESPACE)
+    # LIBCLANG_VERSION_STRING ends up as CLANG_VERSION, which rdm uses to find
+    # libclang's builtin headers. If LIBCLANG_LIBDIR came from somewhere else
+    # (cache, environment) and points to a different llvm the version is wrong.
+    execute_process(COMMAND ${LIBCLANG_LLVM_CONFIG_EXECUTABLE} --libdir OUTPUT_VARIABLE _libclang_config_libdir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    get_filename_component(_libclang_config_libdir "${_libclang_config_libdir}" REALPATH)
+    get_filename_component(_libclang_libdir "${LIBCLANG_LIBDIR}" REALPATH)
+    if (NOT _libclang_config_libdir STREQUAL _libclang_libdir)
+        message(WARNING "LIBCLANG_LIBDIR (${LIBCLANG_LIBDIR}) does not match the libdir of ${LIBCLANG_LLVM_CONFIG_EXECUTABLE} (${_libclang_config_libdir}). "
+            "Set LIBCLANG_LLVM_CONFIG_EXECUTABLE to the llvm-config that matches your libclang.")
+    endif ()
+    unset(_libclang_config_libdir)
+    unset(_libclang_libdir)
 else ()
     set(LIBCLANG_VERSION_STRING "Unknown")
 endif ()
