@@ -678,11 +678,18 @@ std::shared_ptr<TranslationUnit> TranslationUnit::create(const Path &sourceFile,
     int idx = 0;
     List<const char *> clangArgs(args.size() + 4, nullptr);
 
-    const int count = args.size();
+    bool hasResourceDir  = false;
+    bool hasNoBuiltinInc = false;
+    const int count      = args.size();
     for (int j = 0; j < count; ++j) {
         String arg = args.at(j);
         if (createFlags & NoNoStdInc && (arg == "-nostdinc" || arg == "-nostdinc++")) {
             continue;
+        }
+        if (arg == "-resource-dir" || arg.startsWith("-resource-dir=")) {
+            hasResourceDir = true;
+        } else if (arg == "-nobuiltininc") {
+            hasNoBuiltinInc = true;
         }
         clangArgs[idx++] = args.at(j).constData();
         arg.replace("\"", "\\\"");
@@ -696,6 +703,16 @@ std::shared_ptr<TranslationUnit> TranslationUnit::create(const Path &sourceFile,
             clangArgs[idx++] = resourceDir.constData();
             ret->clangLine += "\"-resource-dir\" \"" + resourceDir + "\" ";
         }
+    } else if (!hasResourceDir && !hasNoBuiltinInc) {
+        // The builtin headers come from an explicit include path (e.g. the
+        // project compiler's .../clang/<N>/include). Not passing
+        // -resource-dir isn't enough, libclang still adds its own default
+        // resource dir after it. The two sets of builtin headers share
+        // include guards, so e.g. the first stdint.h's #include_next lands
+        // in the second one, which is guarded out, and the libc stdint.h
+        // (and uint64_t) never gets included.
+        clangArgs[idx++] = "-nobuiltininc";
+        ret->clangLine += "\"-nobuiltininc\" ";
     }
     // clangArgs[idx++] = "-disable-free";
     // clangArgs[idx++] = "-disable-llvm-verifier";
