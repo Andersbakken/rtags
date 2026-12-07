@@ -120,12 +120,23 @@ public:
         return mDirty.insert(fileId);
     }
 
+    // Returned for files that don't exist. Compares greater than any parse
+    // time so missing files are always considered dirty.
+    static constexpr uint64_t Missing = UINT64_MAX;
+
+    // Note that an mtime of 0 is legitimate. Some package managers (e.g.
+    // conan with reproducible builds) set every file's mtime to the epoch, so
+    // we can't use 0 to mean "doesn't exist".
     inline uint64_t lastModified(uint32_t fileId)
     {
-        uint64_t &time = mLastModified[fileId];
-        if (!time) {
-            time = Location::path(fileId).lastModifiedMs();
-        }
+        auto it = mLastModified.find(fileId);
+        if (it != mLastModified.end())
+            return it->second;
+        const Path path = Location::path(fileId);
+        uint64_t time   = path.lastModifiedMs();
+        if (!time && !path.exists())
+            time = Missing;
+        mLastModified[fileId] = time;
         return time;
     }
 
@@ -158,8 +169,8 @@ public:
         const uint32_t fileId = sourceList.fileId();
         if (mMatch.empty() || mMatch.match(Location::path(fileId))) {
             for (auto it : mProject->dependencies(fileId, Project::ArgDependsOn)) {
-                uint64_t depLastModified = lastModified(it);
-                if (!depLastModified || depLastModified > sourceList.parsed) {
+                const uint64_t depLastModified = lastModified(it);
+                if (depLastModified > sourceList.parsed) {
                     ret = true;
                     if (insertDirtyFile(it)) {
                         // error() << "dude is dirty" << Location::path(fileId)
@@ -198,7 +209,7 @@ public:
             const auto &deps = it.second;
             if (deps.contains(sourceList.fileId())) {
                 const uint64_t depLastModified = lastModified(it.first);
-                if (!depLastModified || depLastModified > sourceList.parsed) {
+                if (depLastModified > sourceList.parsed) {
                     // dependency is gone
                     ret = true;
                     insertDirtyFile(it.first);
@@ -2678,7 +2689,7 @@ bool Project::reloadCompileCommands(CheckMode mode)
         if (mIndexParseData.compileCommandsFileId) {
             const Path file             = Location::path(mIndexParseData.compileCommandsFileId);
             const uint64_t lastModified = file.lastModifiedMs();
-            if (!lastModified) {
+            if (!lastModified && !file.exists()) {
                 if (mode == Check_Init) {
                     error() << "Can't load" << file << "removing project" << mPath;
                     return false;
@@ -2862,6 +2873,12 @@ void Project::processParseData(ProcessParseData mode, IndexParseData &&data)
                           });
         for (uint32_t fileId : removed) {
             removeSource(fileId);
+        }
+        // Remember which version of the compile commands we've seen, or we'll
+        // reload them every time rdm starts.
+        if (data.lastModifiedMs && data.lastModifiedMs != mIndexParseData.lastModifiedMs) {
+            mIndexParseData.lastModifiedMs = data.lastModifiedMs;
+            needSave                       = true;
         }
         if (needSave) {
             save();
